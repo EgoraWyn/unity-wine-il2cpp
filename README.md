@@ -57,8 +57,10 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
   It falls back to Personal when no paid seat is assigned. Unity ties the license to a
   drive serial number, which Wine gets from the `udisks2` service. If udisks2 stops reporting the
   drive, an activated license fails with "No valid Unity Editor license found". Run
-  `udisksctl status`: if your drive shows `-` under DEVICE, try `sudo systemctl restart udisks2`
-  before activating again.
+  `udisksctl status`: your drive should have a name such as `nvme0n1` under DEVICE. If it shows
+  `-`, a known cause is a [bug in libnvme 1.17](https://github.com/linux-nvme/libnvme/issues/1166)
+  that affects some NVMe drives; 1.16.2 works. Fix that before activating, because the license
+  stops matching when the serial number comes back.
 - **Named pipes** are worked around as described above. The proper fix belongs in Wine
   (named-pipe attribute queries and directory listing, the latter is
   [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
