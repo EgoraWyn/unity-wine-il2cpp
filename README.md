@@ -7,7 +7,9 @@ Unity's Linux Editor can only build Windows players with Mono. This tool runs th
 it does on Windows. Nothing in Unity is patched, and nothing from Unity or Microsoft is shipped
 here: everything is downloaded from the official sources on your machine.
 
-> Status: experimental. Tested with Unity 6000.7.0f1 and Wine 11.23 on an empty project. See [Known problems](#known-problems).
+> Status: experimental. Tested with Unity 6000.7.0f1 and Wine 11.23 on an empty project. A full
+> game (FMOD, Steamworks) was also built and played, but with an earlier version of this tool and a
+> Wine patched for one of the named-pipe problems. See [Known problems](#known-problems).
 
 ## Requirements
 
@@ -58,6 +60,10 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
 - **Named pipes** are worked around as described above. The proper fix belongs in Wine
   (named-pipe attribute queries and directory listing, the latter is
   [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
+- **Asset Store packages** installed through the Package Manager (FMOD, for example) may not
+  download, because the editor in the prefix is not signed in to your Unity account. Copy the
+  package folder from your project's `Library/PackageCache/<name>@<hash>` to `Packages/<name>`,
+  in a copy of the project if you do not want to keep it there.
 - **The editor may hang on exit** under Wine; `build.sh` works around this by stopping Wine
   after the build reports.
 - The Windows editor cannot be used to play-test the build; run the `.exe` with Proton or on Windows.
