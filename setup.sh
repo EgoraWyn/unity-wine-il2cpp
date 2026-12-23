@@ -22,7 +22,8 @@ for a in "$@"; do
   esac
 done
 
-uwi_need wine wineserver curl python3 git msiextract
+uwi_need wine wineserver curl python3 git msiextract flock
+uwi_lock "$version"
 export WINEPREFIX; WINEPREFIX="$(uwi_prefix "$version")"
 c="$WINEPREFIX/drive_c"
 mkdir -p "$UWI_DOWNLOADS" "$WINEPREFIX"

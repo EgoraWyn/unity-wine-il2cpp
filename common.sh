@@ -7,6 +7,14 @@ UWI_VS_MAJOR="${UWI_VS_MAJOR:-17}"   # Visual Studio 2022
 # Everything for one Unity version lives in its own Wine prefix.
 uwi_prefix() { echo "$UWI_HOME/editors/$1"; }
 
+# One script at a time per Unity version: they end by stopping everything in the Wine prefix,
+# which would kill another build. The lock goes away with the script.
+uwi_lock() {   # <version>
+  mkdir -p "$UWI_HOME/locks"
+  exec 9>"$UWI_HOME/locks/$1.lock"
+  flock -n 9 || uwi_die "Unity $1 is already in use by another setup, activation or build. Wait for it to finish."
+}
+
 # Optional locally unpacked tools (e.g. msitools without root) in $UWI_HOME/deps.
 if [ -d "$UWI_HOME/deps/usr/bin" ]; then
   export PATH="$UWI_HOME/deps/usr/bin:$PATH"

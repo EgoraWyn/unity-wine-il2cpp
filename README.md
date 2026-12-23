@@ -14,7 +14,7 @@ here: everything is downloaded from the official sources on your machine.
 
 ## Requirements
 
-- Wine with 32-bit support (only 11.23 has been tested), `curl`, `python3`, `git`, `rsync`
+- Wine with 32-bit support (only 11.23 has been tested), `curl`, `python3`, `git`, `rsync`, `flock`
 - `msitools` (for `msiextract`, used to unpack the Windows SDK)
 - About 15 GB of disk per Unity version, plus room for each project's `Library` cache
 - A Unity license that can be activated on the Wine prefix
@@ -33,6 +33,19 @@ here: everything is downloaded from the official sources on your machine.
 ./build.sh ~/MyGame ~/MyGame/Builds/Win64-IL2CPP
 ./build.sh ~/MyGame out/ --profile "Assets/Settings/Build Profiles/Windows.asset" --exe MyGame.exe
 ```
+
+### Debug files
+
+Unity writes gigabytes of debug files next to every IL2CPP player: the generated C++ code and
+`GameAssembly.pdb`. Players never need them, so they are deleted after a successful build.
+
+| Option | Effect |
+|---|---|
+| `--symbols <dir>` | Keeps `GameAssembly.pdb` in `<dir>`. **Use this for every release:** without it, crash reports from that build cannot be read, and it cannot be recreated later. |
+| `--keep-debug` | Leaves all of Unity's debug folders next to the player. |
+| `--no-cache` | Also deletes the project's build cache under `work/` (often several GB). The next build starts over. |
+
+The files are created during the build either way, so the disk space is needed until it finishes.
 
 A build counts as successful only if Unity reports success **and** `GameAssembly.dll` exists
 in the output, so a silent fall-back to Mono is reported as a failure.
@@ -72,6 +85,7 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
   "You are not signed in. Please sign in using the Hub". `build.sh` therefore reuses the copy the
   signed-in Linux editor already put in the project's `Library/PackageCache`. If it is missing,
   open the project in the Linux editor once. The tool does not touch your Unity Hub sign-in.
+- **One build at a time** per Unity version: a second one stops with an error instead of starting.
 - **The editor may hang on exit** under Wine; `build.sh` works around this by stopping Wine
   after the build reports.
 - The Windows editor cannot be used to play-test the build; run the `.exe` with Proton or on Windows.

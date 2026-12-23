@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # Build a Windows x64 IL2CPP player from a Unity project on Linux.
 #
-#   ./build.sh <project-dir> <output-dir> [--profile Assets/Path/To/Profile.asset] [--exe Name.exe]
+#   ./build.sh <project-dir> <output-dir> [options]
+#
+#   --profile <asset>  build this Build Profile, e.g. Assets/Path/To/Profile.asset
+#   --exe <name.exe>   name of the player (default: the product name)
+#   --symbols <dir>    keep the debug symbols (.pdb) in this folder; do this for releases
+#   --keep-debug       leave Unity's debug folders next to the player
+#   --no-cache         delete the project's build cache afterwards; the next build starts over
+#
+# Unity writes gigabytes of debug files (generated C++, .pdb) next to every IL2CPP player.
+# They are deleted after a successful build unless --symbols or --keep-debug is given.
 #
 # The project is mirrored into $UWI_HOME/work/ (without Library/, Temp/, .git/ ...)
 # so the Windows editor gets its own Library cache, never fights the Linux editor
@@ -10,23 +19,30 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/common.sh"
 
-[ $# -ge 2 ] || uwi_die "usage: build.sh <project-dir> <output-dir> [--profile <asset>] [--exe <name.exe>]"
+[ $# -ge 2 ] || uwi_die "usage: build.sh <project-dir> <output-dir> [--profile <asset>] [--exe <name.exe>] [--symbols <dir>] [--keep-debug] [--no-cache]"
 project="$(realpath "$1")"; out="$(realpath -m "$2")"; shift 2
-profile=""; exe=""
+profile=""; exe=""; symbols=""; keep_debug=0; no_cache=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) profile="$2"; shift 2;;
     --exe)     exe="$2"; shift 2;;
+    --symbols) symbols="$(realpath -m "$2")"; shift 2;;
+    --keep-debug) keep_debug=1; shift;;
+    --no-cache)   no_cache=1; shift;;
     *) uwi_die "unknown option: $1";;
   esac
 done
+# Symbols only fit the exact build they came from, so never replace older ones.
+[ -z "$symbols" ] || [ ! -e "$symbols/GameAssembly.pdb" ] || uwi_die "$symbols already has symbols of another build. Use a new folder."
 
-uwi_need wine wineserver winepath rsync curl python3
+uwi_need wine wineserver winepath rsync curl python3 flock
 [ -f "$project/ProjectSettings/ProjectVersion.txt" ] || uwi_die "$project is not a Unity project"
 version="$(sed -n 's/^m_EditorVersion: *//p' "$project/ProjectSettings/ProjectVersion.txt" | tr -d '\r')"
 export WINEPREFIX; WINEPREFIX="$(uwi_prefix "$version")"
 unity="$WINEPREFIX/drive_c/Unity/Editor/Unity.exe"
 [ -f "$unity" ] || uwi_die "Unity $version is not set up. Run: $here/setup.sh $version"
+
+uwi_lock "$version"
 
 # Wine workarounds; a no-op when already installed (reinstalls after a Wine upgrade).
 "$here/wine-fixes/install.sh" "$version"
@@ -90,6 +106,21 @@ kill $tailpid 2>/dev/null || true
 result="$(grep -m1 '^UWI_RESULT=' "$log" || true)"
 elapsed=$((SECONDS - start))
 if [[ "$result" == UWI_RESULT=Succeeded* ]] && [ -f "$out/GameAssembly.dll" ]; then
+  # Unity names its debug folders after the player, e.g. MyGame_BackUpThisFolder_ButDontShipItWithYourGame.
+  player="$(tr -d '\r' <<<"${result#* output=}")"; player="${player##*[\\/]}"; player="${player%.exe}"
+  debug="$out/${player}_BackUpThisFolder_ButDontShipItWithYourGame"
+  burst="$out/${player}_BurstDebugInformation_DoNotShip"
+  if [ -n "$symbols" ]; then
+    mkdir -p "$symbols"
+    copy=mv; [ "$keep_debug" = 0 ] || copy=cp
+    "$copy" "$debug/GameAssembly.pdb" "$symbols/"
+    uwi_log "Debug symbols: $symbols/GameAssembly.pdb"
+  fi
+  if [ "$keep_debug" = 0 ] && [ -n "$player" ]; then
+    rm -rf "$debug" "$burst"
+    [ -n "$symbols" ] || uwi_log "Deleted Unity's debug files. For a release, build with --symbols <dir> to be able to read crash reports."
+  fi
+  if [ "$no_cache" = 1 ]; then rm -rf "$work"; uwi_log "Deleted the build cache"; fi
   uwi_log "Windows IL2CPP build succeeded in ${elapsed}s: $out"
   exit 0
 fi

@@ -18,6 +18,8 @@ export WINEPREFIX; WINEPREFIX="$(uwi_prefix "$version")"
 client='C:\Unity\Editor\Data\Resources\Licensing\Client\Unity.Licensing.Client.exe'
 [ -f "$WINEPREFIX/drive_c/Unity/Editor/Unity.exe" ] || uwi_die "Unity $version is not set up. Run: $here/setup.sh $version"
 
+uwi_lock "$version"
+
 if [ -n "${UNITY_ACCESS_TOKEN:-}" ]; then
   auth=(--accessToken "$UNITY_ACCESS_TOKEN")
 else
