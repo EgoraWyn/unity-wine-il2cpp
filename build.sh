@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Build a Windows x64 IL2CPP player from a Unity project on Linux.
+#
+#   ./build.sh <project-dir> <output-dir> [--profile Assets/Path/To/Profile.asset] [--exe Name.exe]
+#
+# The project is mirrored into $UWI_HOME/work/ (without Library/, Temp/, .git/ ...)
+# so the Windows editor gets its own Library cache, never fights the Linux editor
+# for the project lock, and the original project is never modified.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/common.sh"
+
+[ $# -ge 2 ] || uwi_die "usage: build.sh <project-dir> <output-dir> [--profile <asset>] [--exe <name.exe>]"
+project="$(realpath "$1")"; out="$(realpath -m "$2")"; shift 2
+profile=""; exe=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) profile="$2"; shift 2;;
+    --exe)     exe="$2"; shift 2;;
+    *) uwi_die "unknown option: $1";;
+  esac
+done
+
+uwi_need wine wineserver winepath rsync curl python3
+[ -f "$project/ProjectSettings/ProjectVersion.txt" ] || uwi_die "$project is not a Unity project"
+version="$(sed -n 's/^m_EditorVersion: *//p' "$project/ProjectSettings/ProjectVersion.txt" | tr -d '\r')"
+export WINEPREFIX; WINEPREFIX="$(uwi_prefix "$version")"
+unity="$WINEPREFIX/drive_c/Unity/Editor/Unity.exe"
+[ -f "$unity" ] || uwi_die "Unity $version is not set up. Run: $here/setup.sh $version"
+
+# Wine workarounds; a no-op when already installed (reinstalls after a Wine upgrade).
+"$here/wine-fixes/install.sh" "$version"
+
+# The editor runs git.exe for packages from git URLs.
+uwi_install_git "$WINEPREFIX/drive_c"
+export WINEPATH='C:\git\cmd'
+
+# Mirror the project. Excluded paths are kept on the mirror side (rsync never
+# deletes excluded files), so the mirror's Library/ survives between builds.
+work="$UWI_HOME/work/$(basename "$project")-$(printf '%s' "$project" | sha1sum | cut -c1-8)"
+mkdir -p "$work" "$out"
+uwi_log "Syncing project to $work"
+rsync -a --delete \
+  --exclude '/Library/' --exclude '/Temp/' --exclude '/Logs/' --exclude '/obj/' \
+  --exclude '/UserSettings/' --exclude '/Build/' --exclude '/Builds/' --exclude '/.git/' \
+  --exclude '/Assets/UwiPlaceholder.unity' --exclude '/Assets/UwiPlaceholder.unity.meta' \
+  "$project/" "$work/project/"
+mkdir -p "$work/project/Assets/Editor/UnityWineIl2cpp"
+cp "$here/WineIl2cppBuild.cs" "$work/project/Assets/Editor/UnityWineIl2cpp/"
+
+# Unity's build system finds MSVC through VS<major><minor>COMNTOOLS -> ..\..\VC\Tools\MSVC.
+export "VS${UWI_VS_MAJOR}0COMNTOOLS=C:\\msvc\\Common7\\Tools\\"
+
+log="$work/build.log"; : > "$log"
+args=(-batchmode -nographics
+      -projectPath "$(winepath -w "$work/project")"
+      -logFile "$(winepath -w "$log")"
+      -executeMethod UnityWineIl2cpp.Build.Run
+      -uwiOut "$(winepath -w "$out")")
+[ -n "$profile" ] && args+=(-uwiProfile "$profile")
+[ -n "$exe" ] && args+=(-uwiExe "$exe")
+
+uwi_log "Building with Unity $version under Wine (log: $log)"
+start=$SECONDS
+wine "$unity" "${args[@]}" >/dev/null 2>&1 &
+pid=$!
+tail -n +1 -F "$log" 2>/dev/null | grep --line-buffered -E 'UWI_RESULT|error|Error|Exception|IL2CPP|il2cpp|Build ' &
+tailpid=$!
+trap 'kill $tailpid 2>/dev/null || true' EXIT
+
+# The Windows editor can hang on exit under Wine, so stop it ourselves once
+# the build script has reported, after giving it a chance to exit normally.
+timeout_s="${UWI_TIMEOUT:-10800}"
+while kill -0 "$pid" 2>/dev/null; do
+  if grep -q '^UWI_RESULT=' "$log"; then
+    for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    break
+  fi
+  if [ $((SECONDS - start)) -gt "$timeout_s" ]; then uwi_log "Timed out after ${timeout_s}s"; break; fi
+  sleep 2
+done
+wineserver -k 2>/dev/null || true
+kill $tailpid 2>/dev/null || true
+
+result="$(grep -m1 '^UWI_RESULT=' "$log" || true)"
+elapsed=$((SECONDS - start))
+if [[ "$result" == UWI_RESULT=Succeeded* ]] && [ -f "$out/GameAssembly.dll" ]; then
+  uwi_log "Windows IL2CPP build succeeded in ${elapsed}s: $out"
+  exit 0
+fi
+if [[ "$result" == UWI_RESULT=Succeeded* ]]; then
+  uwi_die "Unity reported success but $out/GameAssembly.dll is missing, so this was not an IL2CPP build"
+fi
+if grep -q 'No valid Unity Editor license found' "$log"; then
+  uwi_die "Unity found no valid license. If you never activated this version, run: $here/activate.sh $version
+  If you did, unplug USB drives and try again: the license is tied to the first drive Wine reports."
+fi
+uwi_log "Build failed after ${elapsed}s. ${result:-Unity exited before the build script reported.} Last log lines:"
+tail -n 40 "$log" >&2
+exit 1
