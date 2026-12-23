@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""A terminal menu for setup.sh, activate.sh and build.sh.
+
+    ./uwi
+
+It only collects the options and runs the scripts, and shows every command it runs.
+"""
+import curses
+import datetime
+import fcntl
+import json
+import os
+import pathlib
+import re
+import readline
+import shlex
+import shutil
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+HOME = pathlib.Path(os.environ.get("UWI_HOME") or pathlib.Path(
+    os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share", "unity-wine-il2cpp"))
+SETTINGS = HOME / "menu.json"
+HUB_PROJECTS = pathlib.Path(
+    os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config", "unityhub/projects-v1.json")
+WINDOWS_64 = "19"   # UnityEditor.BuildTarget.StandaloneWindows64
+NO_PROFILE = "(none: the scenes in Build Settings)"
+
+
+# ---------- What is on disk ----------
+
+def load_settings():
+    try:
+        settings = json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        settings = {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def save_settings(settings):
+    HOME.mkdir(parents=True, exist_ok=True)
+    new = SETTINGS.with_suffix(".new")
+    new.write_text(json.dumps(settings, indent=2))
+    new.replace(SETTINGS)
+
+
+def project_version(project):
+    try:
+        text = pathlib.Path(project, "ProjectSettings/ProjectVersion.txt").read_text()
+    except OSError:
+        return None
+    match = re.search(r"^m_EditorVersion: *(\S+)", text, re.M)
+    return match and match[1]
+
+
+def is_set_up(version):
+    return (HOME / "editors" / version / "drive_c/Unity/Editor/Unity.exe").is_file()
+
+
+def installed_versions():
+    folder = HOME / "editors"
+    return sorted(p.name for p in folder.iterdir() if is_set_up(p.name)) if folder.is_dir() else []
+
+
+def find_projects(settings):
+    """Projects from Unity Hub plus the ones added here, last built first."""
+    paths = list(settings.get("projects", {}))
+    try:
+        paths += json.loads(HUB_PROJECTS.read_text())["data"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    paths = [p for p in dict.fromkeys(paths) if project_version(p)]
+    built = {p: s.get("built", "") for p, s in settings.get("projects", {}).items()}
+    paths.sort(key=lambda p: pathlib.Path(p).name.lower())
+    return sorted(paths, key=lambda p: built.get(p, ""), reverse=True)
+
+
+def windows_profiles(project):
+    """Build Profiles for 64-bit Windows, as paths inside the project."""
+    found = []
+    for path in pathlib.Path(project, "Assets").rglob("Build Profiles/*.asset"):
+        text = path.read_text(errors="replace")
+        if re.search(rf"^  m_BuildTarget: {WINDOWS_64}$", text, re.M):
+            found.append(str(path.relative_to(project)))
+    return sorted(found)
+
+
+def caches():
+    """Build caches as (folder, size). Only folders that build.sh made."""
+    folder = HOME / "work"
+    found = [p for p in folder.iterdir()
+             if re.search(r"-[0-9a-f]{8}$", p.name) and p.is_dir() and not p.is_symlink()] if folder.is_dir() else []
+    if not found:
+        return []
+    lines = subprocess.run(["du", "-sh", *map(str, found)], capture_output=True, text=True).stdout.splitlines()
+    sizes = {path: size for size, path in (line.split("\t", 1) for line in lines)}
+    return [(p, sizes.get(str(p), "?")) for p in sorted(found)]
+
+
+def delete_cache(folder):
+    """Delete a cache unless a build of its Unity version is running. Returns an error text or None."""
+    version = project_version(folder / "project")
+    if version:
+        locks = HOME / "locks"
+        locks.mkdir(exist_ok=True)
+        with open(locks / f"{version}.lock", "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return f"Unity {version} is building right now. Try again when it is done."
+            shutil.rmtree(folder)
+    else:
+        shutil.rmtree(folder)
+    return None
+
+
+# ---------- Building ----------
+
+def default_options(project):
+    profiles = windows_profiles(project)
+    name = pathlib.Path(project).name
+    return {
+        "profile": profiles[0] if profiles else "",
+        "out": str(pathlib.Path.home() / "Builds" / name / "Windows-IL2CPP"),
+        "exe": "",
+        "symbols": True,
+        "retry": True,
+        "no_cache": False,
+    }
+
+
+def build_command(project, options, now=None):
+    out = str(pathlib.Path(options["out"]).expanduser())
+    command = [str(HERE / "build.sh"), project, out]
+    if options["profile"]:
+        command += ["--profile", options["profile"]]
+    if options["exe"]:
+        command += ["--exe", options["exe"]]
+    if options["symbols"]:
+        # A new folder per build: symbols only fit the exact build they came from.
+        stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
+        command += ["--symbols", f"{out.rstrip('/')}-symbols/{stamp}"]
+    if options["retry"]:
+        command.append("--retry")
+    if options["no_cache"]:
+        command.append("--no-cache")
+    return command
+
+
+# ---------- Screen ----------
+
+class Menu:
+    def __init__(self, screen):
+        self.screen = screen
+        self.message = ""
+        curses.curs_set(0)
+        curses.use_default_colors()
+
+    def choose(self, title, rows, keys="", start=0, hint="Enter select   q back"):
+        """Show rows and return (index, key). key is "enter", "left", "right" or one of keys; None on back."""
+        index, top = min(start, max(len(rows) - 1, 0)), 0
+        while True:
+            self.screen.erase()
+            height, width = self.screen.getmaxyx()
+            visible = max(height - 5, 1)
+            top = min(max(top, index - visible + 1), index)
+            self.line(0, title, curses.A_BOLD)
+            for i, row in enumerate(rows[top:top + visible], top):
+                self.line(2 + i - top, ("> " if i == index else "  ") + row, curses.A_REVERSE if i == index else 0)
+            self.line(height - 2, self.message, curses.A_BOLD)
+            self.line(height - 1, hint, curses.A_DIM)
+            self.screen.refresh()
+            key = self.screen.getch()
+            if key == curses.KEY_RESIZE:
+                continue
+            self.message = ""
+            if key in (ord("q"), 27):
+                return index, None
+            if not rows:
+                if 0 <= key < 256 and chr(key) in keys:
+                    return index, chr(key)
+            elif key in (curses.KEY_UP, ord("k")):
+                index = (index - 1) % len(rows)
+            elif key in (curses.KEY_DOWN, ord("j")):
+                index = (index + 1) % len(rows)
+            elif key in (curses.KEY_ENTER, 10, 13):
+                return index, "enter"
+            elif key == curses.KEY_LEFT:
+                return index, "left"
+            elif key == curses.KEY_RIGHT:
+                return index, "right"
+            elif 0 <= key < 256 and chr(key) in keys:
+                return index, chr(key)
+
+    def line(self, y, text, style=0):
+        height, width = self.screen.getmaxyx()
+        if 0 <= y < height and width > 1:
+            self.screen.addnstr(y, 0, text, width - 1, style)
+
+    def outside(self, action):
+        """Run something in the normal terminal, then come back to the menu."""
+        curses.def_prog_mode()
+        curses.endwin()
+        try:
+            return action()
+        finally:
+            curses.reset_prog_mode()
+            curses.curs_set(0)
+            self.screen.clear()
+
+    def ask(self, prompt, value=""):
+        """Edit a text with Tab completion for paths. Ctrl+C keeps the old one."""
+        def edit():
+            readline.set_startup_hook(lambda: readline.insert_text(value))
+            try:
+                return input(f"\n{prompt}\n(Tab completes paths, Ctrl+C cancels)\n> ").strip()
+            except (KeyboardInterrupt, EOFError):
+                return value
+            finally:
+                readline.set_startup_hook()
+        return self.outside(edit)
+
+    def run(self, command):
+        """Run a script in the normal terminal. Ctrl+C reaches the script, which stops Unity."""
+        def go():
+            print(f"\n$ {shlex.join(command)}\n", flush=True)
+            process = subprocess.Popen(command)
+            while True:
+                try:
+                    code = process.wait()
+                    break
+                except KeyboardInterrupt:
+                    pass   # the script got it too and is cleaning up
+            try:
+                input("\nDone." if code == 0 else f"\nStopped with exit code {code}.")
+            except (KeyboardInterrupt, EOFError):
+                pass
+            return code
+        return self.outside(go)
+
+
+def main_menu(menu):
+    index = 0
+    while True:
+        index, key = menu.choose("Unity Windows IL2CPP builds", [
+            "Build a project", "Build caches", "Unity versions"], start=index, hint="Enter select   q quit")
+        if key is None:
+            return
+        if key == "enter":
+            (projects_menu, caches_menu, versions_menu)[index](menu)
+
+
+def projects_menu(menu):
+    index = 0
+    while True:
+        settings = load_settings()
+        projects = find_projects(settings)
+        rows = []
+        for project in projects:
+            version = project_version(project)
+            built = settings.get("projects", {}).get(project, {}).get("built")
+            note = "not set up" if not is_set_up(version) else f"last built {built[:10]}" if built else "ready"
+            rows.append(f"{pathlib.Path(project).name:<28.28} {version:<14} {note}")
+        if not rows:
+            menu.message = menu.message or "No Unity projects found. Press a to add one."
+        index, key = menu.choose("Which project?", rows, "a", index, "Enter select   a add a folder   q back")
+        if key is None:
+            return
+        if key == "a":
+            path = menu.ask("Folder of the Unity project:", str(pathlib.Path.home()) + "/")
+            path = str(pathlib.Path(path).expanduser().resolve())
+            if not project_version(path):
+                menu.message = f"{path} is not a Unity project."
+                continue
+            settings.setdefault("projects", {}).setdefault(path, {})
+            save_settings(settings)
+            index = find_projects(settings).index(path)
+        elif key == "enter":
+            version = project_version(projects[index])
+            if is_set_up(version):
+                build_menu(menu, projects[index])
+                index = 0
+            else:
+                set_up(menu, version)
+
+
+def build_menu(menu, project):
+    settings = load_settings()
+    saved = settings.setdefault("projects", {}).setdefault(project, {})
+    options = {**default_options(project), **saved.get("options", {})}
+    profiles = ["", *windows_profiles(project)]
+    if options["profile"] not in profiles:
+        options["profile"] = profiles[-1]
+    index = 0
+    while True:
+        yes = lambda value: "yes" if value else "no"
+        rows = [
+            "Start the build",
+            f"Build profile         {options['profile'] or NO_PROFILE}",
+            f"Output folder         {options['out']}",
+            f"Name of the .exe      {options['exe'] or '(product name)'}",
+            f"Keep crash symbols    {yes(options['symbols'])}   needed to read crash reports, so keep them for releases",
+            f"Restart if frozen     {yes(options['retry'])}",
+            f"Delete cache after    {yes(options['no_cache'])}   saves disk space, but the next build is slow",
+        ]
+        index, key = menu.choose(f"Build {pathlib.Path(project).name}", rows, " ", index,
+                                 "Enter or left/right change   q back")
+        if key is None:
+            return
+        if index == 0 and key == "enter":
+            break
+        if index == 1:
+            step = -1 if key == "left" else 1
+            options["profile"] = profiles[(profiles.index(options["profile"]) + step) % len(profiles)]
+        elif index == 2 and key == "enter":
+            options["out"] = menu.ask("Output folder:", options["out"]) or options["out"]
+        elif index == 3 and key == "enter":
+            name = menu.ask("Name of the .exe (empty for the product name):", options["exe"])
+            options["exe"] = name if not name or name.lower().endswith(".exe") else name + ".exe"
+        elif index >= 4:
+            name = ("symbols", "retry", "no_cache")[index - 4]
+            options[name] = not options[name]
+    saved["options"] = options
+    save_settings(settings)
+    if menu.run(build_command(project, options)) == 0:
+        saved["built"] = datetime.datetime.now().isoformat(timespec="seconds")
+        save_settings(settings)
+
+
+def caches_menu(menu):
+    index = 0
+    while True:
+        found = caches()
+        if not found:
+            menu.message = menu.message or "There are no build caches."
+        rows = [f"{size:>6}  {path.name[:-9]}" for path, size in found]
+        index, key = menu.choose("Build caches (they make the next build of a project faster)", rows, "d", index,
+                                 "d delete   q back")
+        if key is None:
+            return
+        if key == "d" and found:
+            path, size = found[index]
+            _, answer = menu.choose(f"Delete the {size} cache of {path.name[:-9]}? The project itself is not touched.",
+                                    ["No", "Yes, delete it"])
+            if answer == "enter" and _ == 1:
+                menu.message = delete_cache(path) or f"Deleted {size}."
+
+
+def versions_menu(menu):
+    index = 0
+    while True:
+        versions = installed_versions()
+        index, key = menu.choose("Unity versions", [f"{v:<14} activate the license" for v in versions]
+                                 + ["Set up another version"], start=index)
+        if key is None:
+            return
+        if key == "enter" and index < len(versions):
+            menu.run([str(HERE / "activate.sh"), versions[index]])
+        elif key == "enter":
+            version = menu.ask("Unity version, for example 6000.7.0f1:")
+            if version:
+                set_up(menu, version)
+
+
+def set_up(menu, version):
+    index, key = menu.choose(f"Set up Unity {version}? This downloads the Windows editor and Microsoft's compiler.",
+                             ["No", "Yes (about 15 GB of disk space)"])
+    if key == "enter" and index == 1 and menu.run([str(HERE / "setup.sh"), version]) == 0:
+        index, key = menu.choose("Setup is done. Activate your Unity license now?", ["Yes", "Later"])
+        if key == "enter" and index == 0:
+            menu.run([str(HERE / "activate.sh"), version])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sys.exit(__doc__.strip())
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit("uwi needs a terminal. In scripts, use build.sh directly.")
+    os.environ.setdefault("ESCDELAY", "25")
+    readline.set_completer_delims("\n")
+    readline.parse_and_bind("tab: complete")
+    try:
+        curses.wrapper(lambda screen: main_menu(Menu(screen)))
+    except KeyboardInterrupt:
+        pass

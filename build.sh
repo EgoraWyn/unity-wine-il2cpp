@@ -8,6 +8,7 @@
 #   --symbols <dir>    keep the debug symbols (.pdb) in this folder; do this for releases
 #   --keep-debug       leave Unity's debug folders next to the player
 #   --no-cache         delete the project's build cache afterwards; the next build starts over
+#   --retry            if Unity freezes, stop it and start again (up to 2 times)
 #
 # Unity writes gigabytes of debug files (generated C++, .pdb) next to every IL2CPP player.
 # They are deleted after a successful build unless --symbols or --keep-debug is given.
@@ -19,9 +20,9 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/common.sh"
 
-[ $# -ge 2 ] || uwi_die "usage: build.sh <project-dir> <output-dir> [--profile <asset>] [--exe <name.exe>] [--symbols <dir>] [--keep-debug] [--no-cache]"
+[ $# -ge 2 ] || uwi_die "usage: build.sh <project-dir> <output-dir> [--profile <asset>] [--exe <name.exe>] [--symbols <dir>] [--keep-debug] [--no-cache] [--retry]"
 project="$(realpath "$1")"; out="$(realpath -m "$2")"; shift 2
-profile=""; exe=""; symbols=""; keep_debug=0; no_cache=0
+profile=""; exe=""; symbols=""; keep_debug=0; no_cache=0; retries=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) profile="$2"; shift 2;;
@@ -29,6 +30,7 @@ while [ $# -gt 0 ]; do
     --symbols) symbols="$(realpath -m "$2")"; shift 2;;
     --keep-debug) keep_debug=1; shift;;
     --no-cache)   no_cache=1; shift;;
+    --retry)      retries=2; shift;;
     *) uwi_die "unknown option: $1";;
   esac
 done
@@ -55,7 +57,15 @@ export WINEPATH='C:\git\cmd'
 # Mirror the project. Excluded paths are kept on the mirror side (rsync never
 # deletes excluded files), so the mirror's Library/ survives between builds.
 work="$UWI_HOME/work/$(basename "$project")-$(printf '%s' "$project" | sha1sum | cut -c1-8)"
+first_build=0; [ -d "$work/project/Library" ] || first_build=1
 mkdir -p "$work" "$out"
+
+# Only warnings: how much a build really needs depends on the project.
+free_gb="$(df --output=avail -B1G "$work" | tail -1 | tr -d ' ')"
+memory_gb="$(awk '/^MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)"
+want_gb=5; [ "$first_build" = 0 ] || want_gb=15   # a first build also creates the Library cache
+[ "$free_gb" -ge "$want_gb" ] || uwi_log "Warning: only $free_gb GB of disk space is free. A large project can need $want_gb GB or more for this build."
+[ "$memory_gb" -ge 8 ] || uwi_log "Warning: only $memory_gb GB of memory is available. Closing other Unity editors makes the build faster and safer."
 uwi_log "Syncing project to $work"
 rsync -a --delete \
   --exclude '/Library/' --exclude '/Temp/' --exclude '/Logs/' --exclude '/obj/' \
@@ -81,26 +91,56 @@ args=(-batchmode -nographics
 
 uwi_log "Building with Unity $version under Wine (log: $log)"
 start=$SECONDS
-wine "$unity" "${args[@]}" >/dev/null 2>&1 &
-pid=$!
 tail -n +1 -F "$log" 2>/dev/null | grep --line-buffered -E 'UWI_RESULT|error|Error|Exception|IL2CPP|il2cpp|Build ' &
 tailpid=$!
 trap 'kill $tailpid 2>/dev/null || true' EXIT
 # Without this, Ctrl+C would leave the editor running in the background.
 trap 'uwi_log "Interrupted, stopping Unity"; wineserver -k 2>/dev/null || true; exit 130' INT TERM
 
-# The Windows editor can hang on exit under Wine, so stop it ourselves once
-# the build script has reported, after giving it a chance to exit normally.
 timeout_s="${UWI_TIMEOUT:-10800}"
-while kill -0 "$pid" 2>/dev/null; do
-  if grep -q '^UWI_RESULT=' "$log"; then
-    for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    break
-  fi
-  if [ $((SECONDS - start)) -gt "$timeout_s" ]; then uwi_log "Timed out after ${timeout_s}s"; break; fi
-  sleep 2
+freeze_min="${UWI_FREEZE_MINUTES:-10}"   # 0 turns the check off
+
+# A frozen editor can still use a full CPU core, so look at what it writes instead. Compiling
+# C++ leaves the log quiet for minutes, but keeps writing files.
+frozen() {
+  [ "$freeze_min" -gt 0 ] || return 1
+  [ $(($(date +%s) - $(stat -c %Y "$log"))) -ge $((freeze_min * 60)) ] || return 1
+  [ -z "$(find "$work/project/Library" "$work/project/Temp" "$out" -type f -newermt "$freeze_min minutes ago" -print -quit 2>/dev/null)" ]
+}
+
+while :; do
+  wine "$unity" "${args[@]}" >/dev/null 2>&1 &
+  pid=$!
+  restart=0; warned=0; next_check=0
+  # The Windows editor can hang on exit under Wine, so stop it ourselves once
+  # the build script has reported, after giving it a chance to exit normally.
+  while kill -0 "$pid" 2>/dev/null; do
+    if grep -q '^UWI_RESULT=' "$log"; then
+      for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      break
+    fi
+    if [ $((SECONDS - start)) -gt "$timeout_s" ]; then uwi_log "Timed out after ${timeout_s}s"; break; fi
+    if [ "$SECONDS" -ge "$next_check" ]; then
+      next_check=$((SECONDS + 30))
+      if ! frozen; then
+        warned=0
+      elif [ "$retries" -gt 0 ]; then
+        retries=$((retries - 1)); restart=1
+        break
+      elif [ "$warned" = 0 ]; then
+        warned=1
+        uwi_log "Warning: Unity has written nothing for $freeze_min minutes and may be frozen. To start again, press Ctrl+C and repeat the command; finished imports are kept."
+      fi
+    fi
+    sleep 2
+  done
+  wineserver -k 2>/dev/null || true
+  [ "$restart" = 1 ] || break
+  wait "$pid" 2>/dev/null || true
+  cp "$log" "$work/build.frozen.log"
+  uwi_log "Unity has written nothing for $freeze_min minutes. Starting it again (log of the frozen run: $work/build.frozen.log)"
+  : > "$log"
 done
-wineserver -k 2>/dev/null || true
 kill $tailpid 2>/dev/null || true
 
 result="$(grep -m1 '^UWI_RESULT=' "$log" || true)"
@@ -118,7 +158,13 @@ if [[ "$result" == UWI_RESULT=Succeeded* ]] && [ -f "$out/GameAssembly.dll" ]; t
   fi
   if [ "$keep_debug" = 0 ] && [ -n "$player" ]; then
     rm -rf "$debug" "$burst"
-    [ -n "$symbols" ] || uwi_log "Deleted Unity's debug files. For a release, build with --symbols <dir> to be able to read crash reports."
+    if [ -z "$symbols" ]; then
+      uwi_log "Deleted Unity's debug files. For a release, build with --symbols <dir> to be able to read crash reports."
+      cached="$work/project/Library/Bee/artifacts/WinPlayerBuildProgram/il2cppOutput/build/GameAssembly.pdb"
+      if [ "$no_cache" = 0 ] && [ -f "$cached" ]; then
+        uwi_log "Need them after all? Until this project's next build, a copy is in $cached"
+      fi
+    fi
   fi
   if [ "$no_cache" = 1 ]; then rm -rf "$work"; uwi_log "Deleted the build cache"; fi
   uwi_log "Windows IL2CPP build succeeded in ${elapsed}s: $out"

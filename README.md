@@ -21,6 +21,18 @@ here: everything is downloaded from the official sources on your machine.
 
 ## Usage
 
+### Menu
+
+```sh
+./uwi
+```
+
+A terminal menu for everything below: it lists your Unity Hub projects, remembers the options of
+each one, sets up Unity versions and deletes build caches. It needs nothing beyond `python3`, and
+shows every command it runs. Crash symbols are kept by default, in a new folder per build.
+
+### Scripts
+
 ```sh
 # Once per Unity version. Accepts the Visual Studio Build Tools license on your behalf;
 # leave the flag out to be prompted instead.
@@ -34,6 +46,9 @@ here: everything is downloaded from the official sources on your machine.
 ./build.sh ~/MyGame out/ --profile "Assets/Settings/Build Profiles/Windows.asset" --exe MyGame.exe
 ```
 
+A build counts as successful only if Unity reports success **and** `GameAssembly.dll` exists
+in the output, so a silent fall-back to Mono is reported as a failure.
+
 ### Debug files
 
 Unity writes gigabytes of debug files next to every IL2CPP player: the generated C++ code and
@@ -41,14 +56,17 @@ Unity writes gigabytes of debug files next to every IL2CPP player: the generated
 
 | Option | Effect |
 |---|---|
-| `--symbols <dir>` | Keeps `GameAssembly.pdb` in `<dir>`. **Use this for every release:** without it, crash reports from that build cannot be read, and it cannot be recreated later. |
+| `--symbols <dir>` | Keeps `GameAssembly.pdb` in `<dir>`. **Use this for every release:** without it, crash reports from that build cannot be read. Until the project's next build, a copy is still in the build cache; `build.sh` prints where. |
 | `--keep-debug` | Leaves all of Unity's debug folders next to the player. |
 | `--no-cache` | Also deletes the project's build cache under `work/` (often several GB). The next build starts over. |
 
 The files are created during the build either way, so the disk space is needed until it finishes.
 
-A build counts as successful only if Unity reports success **and** `GameAssembly.dll` exists
-in the output, so a silent fall-back to Mono is reported as a failure.
+### Frozen builds
+
+Unity can freeze under Wine without an error. If it writes nothing at all for 10 minutes,
+`build.sh` prints a warning, or with `--retry` stops it and starts again, up to 2 times. Finished
+imports are kept. `UWI_FREEZE_MINUTES` changes the time, and 0 turns the check off.
 
 ## How it works
 
@@ -63,7 +81,8 @@ in the output, so a silent fall-back to Mono is reported as a failure.
 | `WineIl2cppBuild.cs` | Switches the Windows scripting backend to IL2CPP in the mirror only, builds with the given Build Profile or the enabled scenes, and exits with the result. |
 
 Environment variables: `UWI_HOME` (data folder), `UWI_VS_MAJOR` (Visual Studio major version,
-default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
+default 17), `UWI_TIMEOUT` (seconds, default 10800),
+`UWI_FREEZE_MINUTES` (default 10), `WINEDEBUG`.
 
 ## Known problems
 
@@ -80,9 +99,8 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
 - **Your Unity password** is passed to Unity's licensing client on its command line, the only way
   it accepts one, so other users logged in to the same PC could see it for a few seconds. Avoid
   `activate.sh` on shared machines. The tool does not store the password.
-- **A build can freeze:** seen once, while importing textures; the cause is unknown. If `build.log`
-  has not changed for many minutes, press Ctrl+C and start the build again. It continues from what
-  was already imported.
+- **A build can freeze:** seen once, while importing textures on a PC that was low on memory; the
+  cause is unknown. Use `--retry`, see [Frozen builds](#frozen-builds).
 - **One build at a time** per Unity version: a second one stops with an error instead of starting.
 - The Windows editor cannot be used to play-test the build; run the `.exe` with Proton or on Windows.
 
