@@ -67,28 +67,35 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
 
 ## Known problems
 
-- **Licensing:** the Wine prefix counts as its own machine. Run `./activate.sh <version>` once.
-  It falls back to Personal when no paid seat is assigned. Unity ties the license to a
-  drive serial number, which Wine gets from the `udisks2` service. If udisks2 stops reporting the
-  drive, an activated license fails with "No valid Unity Editor license found". Run
-  `udisksctl status`: your drive should have a name such as `nvme0n1` under DEVICE. If it shows
-  `-`, a known cause is a [bug in libnvme 1.17](https://github.com/linux-nvme/libnvme/issues/1166)
-  that affects some NVMe drives; 1.16.2 works. Fix that before activating, because the license
-  stops matching when the serial number comes back.
+### May need something from you
+
+- **Activation:** the Wine prefix counts as its own machine, so run `./activate.sh <version>` once.
+  It falls back to Personal when no paid seat is assigned.
+- **"No valid Unity Editor license found" after activating:** Unity ties the license to a drive
+  serial number, which Wine gets from the `udisks2` service. Run `udisksctl status`: your drive
+  should have a name such as `nvme0n1` under DEVICE. If it shows `-`, a known cause is a
+  [bug in libnvme 1.17](https://github.com/linux-nvme/libnvme/issues/1166) that affects some NVMe
+  drives. Go back to 1.16.2 and hold the package there until it is fixed. Do this before
+  activating, because the license stops matching when the serial number comes back.
 - **Your Unity password** is passed to Unity's licensing client on its command line, the only way
   it accepts one, so other users logged in to the same PC could see it for a few seconds. Avoid
   `activate.sh` on shared machines. The tool does not store the password.
-- **Named pipes** are worked around as described above. The proper fix belongs in Wine
-  (named-pipe attribute queries and directory listing, the latter is
-  [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
-- **Asset Store packages** (FMOD, for example) cannot be downloaded in the prefix: Unity answers
-  "You are not signed in. Please sign in using the Hub". `build.sh` therefore reuses the copy the
-  signed-in Linux editor already put in the project's `Library/PackageCache`. If it is missing,
-  open the project in the Linux editor once. The tool does not touch your Unity Hub sign-in.
+- **A build can freeze:** seen once, while importing textures; the cause is unknown. If `build.log`
+  has not changed for many minutes, press Ctrl+C and start the build again. It continues from what
+  was already imported.
 - **One build at a time** per Unity version: a second one stops with an error instead of starting.
-- **The editor may hang on exit** under Wine; `build.sh` works around this by stopping Wine
-  after the build reports.
 - The Windows editor cannot be used to play-test the build; run the `.exe` with Proton or on Windows.
+
+### Handled automatically
+
+- **Asset Store packages** (FMOD, for example) cannot be downloaded in the prefix, because it has
+  no Unity Hub sign-in. `build.sh` reuses the copy in the project's `Library/PackageCache`. That
+  copy is only missing if you never opened the project in the Linux editor or deleted its
+  `Library`; open the project there once to get it back.
+- **Named pipes:** worked around as described above. The proper fix belongs in Wine (named-pipe
+  attribute queries, and directory listing, which is
+  [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
+- **The editor may hang on exit** under Wine; `build.sh` stops Wine after the build reports.
 
 ## Legal
 
