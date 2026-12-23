@@ -13,7 +13,7 @@ here: everything is downloaded from the official sources on your machine.
 
 ## Requirements
 
-- Wine 9 or newer, `curl`, `python3`, `git`, `rsync`
+- Wine with 32-bit support (only 11.23 has been tested), `curl`, `python3`, `git`, `rsync`
 - `msitools` (for `msiextract`, used to unpack the Windows SDK)
 - About 15 GB of disk per Unity version, plus room for each project's `Library` cache
 - A Unity license that can be activated on the Wine prefix
@@ -67,7 +67,7 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
 - **Asset Store packages** (FMOD, for example) cannot be downloaded in the prefix: Unity answers
   "You are not signed in. Please sign in using the Hub". `build.sh` therefore reuses the copy the
   signed-in Linux editor already put in the project's `Library/PackageCache`. If it is missing,
-  open the project in the Linux editor once. The tool never reads your Unity sign-in.
+  open the project in the Linux editor once. The tool does not touch your Unity Hub sign-in.
 - **The editor may hang on exit** under Wine; `build.sh` works around this by stopping Wine
   after the build reports.
 - The Windows editor cannot be used to play-test the build; run the `.exe` with Proton or on Windows.

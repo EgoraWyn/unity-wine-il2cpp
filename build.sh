@@ -70,6 +70,8 @@ pid=$!
 tail -n +1 -F "$log" 2>/dev/null | grep --line-buffered -E 'UWI_RESULT|error|Error|Exception|IL2CPP|il2cpp|Build ' &
 tailpid=$!
 trap 'kill $tailpid 2>/dev/null || true' EXIT
+# Without this, Ctrl+C would leave the editor running in the background.
+trap 'uwi_log "Interrupted, stopping Unity"; wineserver -k 2>/dev/null || true; exit 130' INT TERM
 
 # The Windows editor can hang on exit under Wine, so stop it ourselves once
 # the build script has reported, after giving it a chance to exit normally.

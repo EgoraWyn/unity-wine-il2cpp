@@ -21,7 +21,7 @@ uwi_need() { for c in "$@"; do command -v "$c" >/dev/null || uwi_die "'$c' not f
 uwi_hint() {
   case "$1" in
     msiextract) echo "Install msitools (Arch: pacman -S msitools, Debian/Ubuntu: apt install msitools, Fedora: dnf install msitools).";;
-    wine)       echo "Install Wine 9 or newer.";;
+    wine)       echo "Install Wine (11.23 is the tested version).";;
     *)          echo "Install it with your package manager.";;
   esac
 }
