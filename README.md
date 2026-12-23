@@ -60,10 +60,10 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
 - **Named pipes** are worked around as described above. The proper fix belongs in Wine
   (named-pipe attribute queries and directory listing, the latter is
   [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
-- **Asset Store packages** installed through the Package Manager (FMOD, for example) may not
-  download, because the editor in the prefix is not signed in to your Unity account. Copy the
-  package folder from your project's `Library/PackageCache/<name>@<hash>` to `Packages/<name>`,
-  in a copy of the project if you do not want to keep it there.
+- **Asset Store packages** (FMOD, for example) cannot be downloaded in the prefix: Unity answers
+  "You are not signed in. Please sign in using the Hub". `build.sh` therefore reuses the copy the
+  signed-in Linux editor already put in the project's `Library/PackageCache`. If it is missing,
+  open the project in the Linux editor once. The tool never reads your Unity sign-in.
 - **The editor may hang on exit** under Wine; `build.sh` works around this by stopping Wine
   after the build reports.
 - The Windows editor cannot be used to play-test the build; run the `.exe` with Proton or on Windows.

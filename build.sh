@@ -45,6 +45,8 @@ rsync -a --delete \
   --exclude '/UserSettings/' --exclude '/Build/' --exclude '/Builds/' --exclude '/.git/' \
   --exclude '/Assets/UwiPlaceholder.unity' --exclude '/Assets/UwiPlaceholder.unity.meta' \
   "$project/" "$work/project/"
+# Asset Store packages cannot be downloaded without a Unity sign-in; reuse the project's copy.
+python3 -I "$here/embed-packages.py" "$project" "$work/project" | while IFS= read -r line; do uwi_log "$line"; done
 mkdir -p "$work/project/Assets/Editor/UnityWineIl2cpp"
 cp "$here/WineIl2cppBuild.cs" "$work/project/Assets/Editor/UnityWineIl2cpp/"
 
