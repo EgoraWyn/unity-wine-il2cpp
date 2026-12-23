@@ -95,7 +95,7 @@ if [[ "$result" == UWI_RESULT=Succeeded* ]]; then
 fi
 if grep -q 'No valid Unity Editor license found' "$log"; then
   uwi_die "Unity found no valid license. If you never activated this version, run: $here/activate.sh $version
-  If you did, unplug USB drives and try again: the license is tied to the first drive Wine reports."
+  If you did, your drive's serial number may not be reaching Wine; see Licensing under Known problems in README.md."
 fi
 uwi_log "Build failed after ${elapsed}s. ${result:-Unity exited before the build script reported.} Last log lines:"
 tail -n 40 "$log" >&2

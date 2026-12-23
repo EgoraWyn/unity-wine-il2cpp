@@ -54,9 +54,11 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
 ## Known problems
 
 - **Licensing:** the Wine prefix counts as its own machine. Run `./activate.sh <version>` once.
-  It falls back to Personal when no paid seat is assigned. Unity ties the license to the first
-  drive Wine reports, so plugging in or removing a USB drive can make it look missing ("No valid
-  Unity Editor license found"). Unplug USB drives before activating and before building.
+  It falls back to Personal when no paid seat is assigned. Unity ties the license to a
+  drive serial number, which Wine gets from the `udisks2` service. If udisks2 stops reporting the
+  drive, an activated license fails with "No valid Unity Editor license found". Run
+  `udisksctl status`: if your drive shows `-` under DEVICE, try `sudo systemctl restart udisks2`
+  before activating again.
 - **Named pipes** are worked around as described above. The proper fix belongs in Wine
   (named-pipe attribute queries and directory listing, the latter is
   [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
