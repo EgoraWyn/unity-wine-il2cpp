@@ -88,8 +88,9 @@ if [ -z "$(find "$kits/Platforms" -name Platform.xml 2>/dev/null | head -1)" ]; 
     > "$kits/Platforms/UAP/$sdk/Platform.xml"
 fi
 
-# 6. Git for packages that come from git URLs.
+# 6. Git for packages that come from git URLs, and vswhere for packages that look for it.
 uwi_install_git "$c"
+uwi_install_vswhere "$c"
 
 # 7. Wine workarounds (see wine-fixes/).
 "$here/wine-fixes/install.sh" "$version"

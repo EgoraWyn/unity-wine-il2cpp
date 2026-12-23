@@ -34,9 +34,27 @@ uwi_install_git() {   # <drive_c>
   [ -f "$1/git/cmd/git.exe" ] && return 0
   local zip="$UWI_DOWNLOADS/$(basename "$UWI_MINGIT_URL")"
   uwi_log "Downloading portable Git for Windows"
-  mkdir -p "$UWI_DOWNLOADS"
-  curl -fsSL --retry 3 -o "$zip" "$UWI_MINGIT_URL" || uwi_die "could not download $UWI_MINGIT_URL"
-  echo "$UWI_MINGIT_SHA256  $zip" | sha256sum -c --quiet - >&2 || { rm -f "$zip"; uwi_die "checksum mismatch for $UWI_MINGIT_URL"; }
+  uwi_fetch_pinned "$UWI_MINGIT_URL" "$UWI_MINGIT_SHA256" "$zip"
   python3 -I -m zipfile -e "$zip" "$1/git" && [ -f "$1/git/cmd/git.exe" ] || uwi_die "could not unpack $zip"
   rm -f "$zip"
+}
+
+# Microsoft's vswhere (MIT) at its fixed location. Some packages run it before a build and
+# fail without it (EOS, for example). It reports no Visual Studio, which they accept; Unity
+# itself finds MSVC through VS<nn>0COMNTOOLS.
+UWI_VSWHERE_URL="https://github.com/microsoft/vswhere/releases/download/3.1.7/vswhere.exe"
+UWI_VSWHERE_SHA256="c54f3b7c9164ea9a0db8641e81ecdda80c2664ef5a47c4191406f848cc07c662"
+uwi_install_vswhere() {   # <drive_c>
+  local dir="$1/Program Files (x86)/Microsoft Visual Studio/Installer"
+  [ -f "$dir/vswhere.exe" ] && return 0
+  uwi_log "Downloading vswhere"
+  mkdir -p "$dir"
+  uwi_fetch_pinned "$UWI_VSWHERE_URL" "$UWI_VSWHERE_SHA256" "$UWI_DOWNLOADS/vswhere.exe"
+  mv "$UWI_DOWNLOADS/vswhere.exe" "$dir/vswhere.exe"
+}
+
+uwi_fetch_pinned() {   # <url> <sha256> <file>
+  mkdir -p "$UWI_DOWNLOADS"
+  curl -fsSL --retry 3 -o "$3" "$1" || uwi_die "could not download $1"
+  echo "$2  $3" | sha256sum -c --quiet - >&2 || { rm -f "$3"; uwi_die "checksum mismatch for $1"; }
 }

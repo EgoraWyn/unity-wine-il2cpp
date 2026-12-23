@@ -33,6 +33,7 @@ unity="$WINEPREFIX/drive_c/Unity/Editor/Unity.exe"
 
 # The editor runs git.exe for packages from git URLs.
 uwi_install_git "$WINEPREFIX/drive_c"
+uwi_install_vswhere "$WINEPREFIX/drive_c"
 export WINEPATH='C:\git\cmd'
 
 # Mirror the project. Excluded paths are kept on the mirror side (rsync never
