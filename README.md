@@ -7,9 +7,10 @@ Unity's Linux Editor can only build Windows players with Mono. This tool runs th
 it does on Windows. Nothing in Unity is patched, and nothing from Unity or Microsoft is shipped
 here: everything is downloaded from the official sources on your machine.
 
-> Status: experimental. Tested with Unity 6000.7.0f1 and Wine 11.23 on an empty project. A full
-> game (FMOD, Steamworks) was also built and played, but with an earlier version of this tool and a
-> Wine patched for one of the named-pipe problems. See [Known problems](#known-problems).
+> Status: experimental. Tested on one PC (CachyOS) with Unity 6000.7.0f1 and Wine 11.23. A full
+> multiplayer game (URP, EOS, Steamworks, packages from git) builds with 0 errors in about half
+> an hour and starts under Wine. `setup.sh` was tested step by step, but not yet in one go on a
+> clean machine. See [Known problems](#known-problems), and please report what you run into.
 
 ## Requirements
 
@@ -61,6 +62,9 @@ default 17), `UWI_TIMEOUT` (seconds, default 10800), `WINEDEBUG`.
   `-`, a known cause is a [bug in libnvme 1.17](https://github.com/linux-nvme/libnvme/issues/1166)
   that affects some NVMe drives; 1.16.2 works. Fix that before activating, because the license
   stops matching when the serial number comes back.
+- **Your Unity password** is passed to Unity's licensing client on its command line, the only way
+  it accepts one, so other users logged in to the same PC could see it for a few seconds. Avoid
+  `activate.sh` on shared machines. The tool does not store the password.
 - **Named pipes** are worked around as described above. The proper fix belongs in Wine
   (named-pipe attribute queries and directory listing, the latter is
   [Wine bug 55485](https://bugs.winehq.org/show_bug.cgi?id=55485)); the proxies can go once Wine has it.
